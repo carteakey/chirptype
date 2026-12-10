@@ -88,6 +88,8 @@ input_device: str | int | None = None
 silence_duration: float = 0.0
 last_audio_time: float = 0.0
 session_words: int = 0
+selected_model = MODEL_NAME
+copy_only_mode = False
 
 app: "ChirpTypeApp | None" = None
 
@@ -249,6 +251,17 @@ def read_clipboard() -> str:
     return subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
 
 
+def record_transcription(text: str) -> None:
+    global session_words
+
+    session_words += len(text.split())
+    log_transcription(text)
+    preview = text[:60] + ("…" if len(text) > 60 else "")
+    if app is not None:
+        app.update_transcript(text, session_words)
+        app.notify(preview)
+
+
 def start_recording() -> None:
     global last_audio_time
     _drain_audio_queue()
@@ -350,8 +363,6 @@ def on_release(key) -> None:
 # ---------------------------------------------------------------------------
 
 def copy_and_paste(text: str) -> None:
-    global session_words
-
     try:
         copy_to_clipboard(text)
         verify = read_clipboard()
@@ -363,6 +374,11 @@ def copy_and_paste(text: str) -> None:
 
     if verify != text:
         print("ERROR: Clipboard verification failed", file=sys.stderr)
+        return
+
+    if copy_only_mode:
+        log("Copy-only mode")
+        record_transcription(text)
         return
 
     time.sleep(0.3)
@@ -388,12 +404,7 @@ def copy_and_paste(text: str) -> None:
 
     if paste_succeeded:
         log("Pasted successfully")
-        session_words += len(text.split())
-        log_transcription(text)
-        preview = text[:60] + ("…" if len(text) > 60 else "")
-        if app is not None:
-            app.update_transcript(text, session_words)
-            app.notify(preview)
+        record_transcription(text)
     else:
         if "not allowed assistive access" in paste_error.lower():
             print("ERROR: Accessibility permission denied. "
@@ -512,32 +523,42 @@ def _transcribe_windows_recording(model) -> None:
 # ---------------------------------------------------------------------------
 
 def _startup() -> None:
-    set_menu_bar_state(ICON_PROCESSING)
-    log(f"\nLoading {MODEL_NAME}...")
+    try:
+        set_menu_bar_state(ICON_PROCESSING)
+        log(f"\nLoading {selected_model}...")
 
-    if IS_MACOS:
-        model = from_pretrained(MODEL_NAME)
-        sample_rate = model.preprocessor_config.sample_rate
-    else:
-        model = WhisperModel(MODEL_NAME, device="cpu", compute_type="int8")
-        sample_rate = 16_000
+        if IS_MACOS:
+            model = from_pretrained(selected_model)
+            sample_rate = model.preprocessor_config.sample_rate
+        else:
+            model = WhisperModel(selected_model, device="cpu", compute_type="int8")
+            sample_rate = 16_000
 
-    if not quiet_mode:
-        hotkey_name = "Right Option (⌥)" if IS_MACOS else "Right Alt"
-        backend_name = "parakeet-mlx" if IS_MACOS else "faster-whisper"
-        print(f"Ready — {sample_rate} Hz | {backend_name} | hotkey: {hotkey_name}")
+        if not quiet_mode:
+            hotkey_name = "Right Option (⌥)" if IS_MACOS else "Right Alt"
+            backend_name = "parakeet-mlx" if IS_MACOS else "faster-whisper"
+            print(f"Ready — {sample_rate} Hz | {backend_name} | model: {selected_model} | hotkey: {hotkey_name}")
 
-    set_menu_bar_state(ICON_IDLE)
-    keyboard.Listener(on_press=on_press, on_release=on_release).start()
-    threading.Thread(target=transcription_loop, args=(model, sample_rate), daemon=True).start()
+        set_menu_bar_state(ICON_IDLE)
+        keyboard.Listener(on_press=on_press, on_release=on_release).start()
+        threading.Thread(target=transcription_loop, args=(model, sample_rate), daemon=True).start()
+    except Exception as exc:
+        set_menu_bar_state(ICON_IDLE)
+        print(f"ERROR: Startup failed: {exc}", file=sys.stderr)
+        if app is not None:
+            app.notify("Startup failed — check the terminal or log")
 
 
 def main() -> None:
-    global quiet_mode, input_device, silence_duration, app
+    global quiet_mode, input_device, silence_duration, selected_model, copy_only_mode, app
 
     parser = argparse.ArgumentParser(description='ChirpType — local desktop dictation')
     parser.add_argument('--quiet', '-q', action='store_true')
     parser.add_argument('--device', default=None, help='Input device name or index')
+    parser.add_argument('--model', default=None, metavar='NAME_OR_PATH',
+                        help='Override the platform default speech model')
+    parser.add_argument('--copy-only', action='store_true',
+                        help='Copy transcripts without pasting them')
     parser.add_argument('--list-devices', action='store_true')
     parser.add_argument('--silence', type=float, default=0.0, metavar='SECS',
                         help='Auto-stop after N seconds of silence (0 = off)')
@@ -547,8 +568,13 @@ def main() -> None:
         print(sd.query_devices())
         sys.exit(0)
 
+    if args.silence < 0:
+        parser.error('--silence must be >= 0')
+
     quiet_mode       = args.quiet
     silence_duration = args.silence
+    selected_model   = args.model or MODEL_NAME
+    copy_only_mode   = args.copy_only
     input_device     = args.device
     if isinstance(input_device, str) and input_device.isdigit():
         input_device = int(input_device)

@@ -55,7 +55,8 @@ run and runs locally on the CPU.
 | Double-tap | locks recording → tap again to stop |
 
 Text is pasted directly into whatever app is in focus. Each transcription is
-appended to `.chirptype_log.txt` in your home directory.
+appended to `.chirptype_log.txt` in your home directory. Use `--copy-only` when
+you want the result on the clipboard without sending a paste keystroke.
 
 ## start.sh
 
@@ -78,15 +79,17 @@ Edit the constants at the top of `chirptype.py`:
 | `HOLD_THRESHOLD` | `0.3` | Seconds to distinguish tap from hold |
 | `DOUBLE_TAP_WINDOW` | `0.4` | Window for double-tap detection |
 
-CLI flags: `--silence SECS`, `--device NAME_OR_ID`, `--list-devices`, `--quiet`
+CLI flags: `--silence SECS`, `--device NAME_OR_ID`, `--model NAME_OR_PATH`,
+`--copy-only`, `--list-devices`, `--quiet`
 
 ## Model
 
 macOS default: **[mlx-community/parakeet-tdt-0.6b-v3](https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v3)** — NVIDIA Parakeet-TDT 0.6B, English-only, ~1.2 GB, downloaded on first run.
 
 Windows default: **`base.en`** via faster-whisper — English-only. It downloads
-on first run and runs locally on the CPU. Change `WINDOWS_MODEL_NAME` near the
-top of `chirptype.py` to use another faster-whisper model such as `small.en`.
+on first run and runs locally on the CPU. Use `--model small.en` to try another
+faster-whisper model, or change `WINDOWS_MODEL_NAME` near the top of
+`chirptype.py` to change the default.
 
 Other macOS options: `parakeet-tdt-0.6b-v2`, `parakeet-tdt-1.1b` (~2.1 GB, more accurate).
 
